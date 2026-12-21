@@ -33,6 +33,7 @@ fi
 S=/usr/share/feature-commodore/auxdisplay
 B="$HOME/.local/share/callback-front"
 K=` + key + `
+view() { dconf read $K | tr -d "'"; }
 if [ ! -f "$S/AuxDisplay.qml" ]; then echo "@@ERR This does not look like a Commodore Callback: its front screen files are missing."; exit 0; fi
 `
 
@@ -141,6 +142,7 @@ func sum(a, b string) string {
 type Status struct {
 	Mode  string `json:"mode"`  // stock, editor or other
 	Color string `json:"color"` // the phone's own color name
+	Undo  bool   `json:"undo"`  // there is an earlier screen to go back to
 	Stale bool   `json:"stale"` // the firmware's files changed since the design was sent
 }
 
@@ -150,7 +152,9 @@ func inspect(c Creds) (Status, stock, error) {
 	r, err := run(c, `
 echo "@@DISPLAY $(base64 < "$S/AuxDisplay.qml" | tr -d '\n')"
 echo "@@TEXT $(base64 < "$S/VfdText.qml" | tr -d '\n')"
-V=$(dconf read $K | tr -d "'")
+V=$(view)
+P=$(cat "$B/previous" 2>/dev/null)
+if [ -f "$P" ] && [ "$P" != "$V" ]; then echo "@@UNDO 1"; fi
 echo "@@VIEW $V"
 echo "@@COLOR $(dconf read /desktop/lipstick-jolla-home/aux_display_color | tr -d "'")"
 echo "@@MADE $(cat "$(dirname "$V")/stock.sha" 2>/dev/null)"
@@ -160,7 +164,7 @@ echo "@@OK 1"
 		return Status{}, stock{}, err
 	}
 	st := stock{unb64(r["DISPLAY"]), unb64(r["TEXT"])}
-	s := Status{Mode: "other", Color: r["COLOR"]}
+	s := Status{Mode: "other", Color: r["COLOR"], Undo: r["UNDO"] != ""}
 	if strings.HasPrefix(r["VIEW"], "/usr/share/") {
 		s.Mode = "stock"
 	} else if strings.Contains(r["VIEW"], "/callback-front/fs-") {
@@ -209,6 +213,7 @@ func apply(c Creds, d Design) error {
 	}
 	b.WriteString(`trap - ERR
 set +e
+P=$(view)
 dconf write $K "'$B/$N/AuxDisplay.qml'"
 sync
 if [ "$(dconf read $K)" != "'$B/$N/AuxDisplay.qml'" ]; then
@@ -216,9 +221,10 @@ if [ "$(dconf read $K)" != "'$B/$N/AuxDisplay.qml'" ]; then
   echo "@@ERR The phone did not accept the setting. Your front screen was not changed."
   exit 0
 fi
+printf %s "$P" > "$B/previous"
 sleep 1
 for o in "$B"/fs-*; do
-  if [ -d "$o" ] && [ "$o" != "$B/$N" ]; then rm -rf "$o"; fi
+  if [ -d "$o" ] && [ "$o" != "$B/$N" ] && [ "$o" != "$(dirname "$P")" ]; then rm -rf "$o"; fi
 done
 echo "@@OK 1"
 `)
@@ -228,12 +234,34 @@ echo "@@OK 1"
 
 func restore(c Creds) error {
 	_, err := run(c, `
+P=$(view)
 dconf reset $K
 sync
-case "$(dconf read $K)" in
-  "'$S/"*) echo "@@OK 1" ;;
+case "$(view)" in
+  "$S/"*)
+    if [ "$P" != "$(view)" ]; then mkdir -p "$B"; printf %s "$P" > "$B/previous"; fi
+    echo "@@OK 1" ;;
   *) echo "@@ERR The phone did not go back to stock." ;;
 esac
+`)
+	return err
+}
+
+// undo swaps the current screen with the one before it, so undoing twice
+// returns to where it started.
+func undo(c Creds) error {
+	_, err := run(c, `
+V=$(view)
+P=$(cat "$B/previous" 2>/dev/null)
+if [ ! -f "$P" ]; then echo "@@ERR There is no earlier screen to go back to."; exit 0; fi
+case "$P" in
+  "$S/"*) dconf reset $K ;;
+  *) dconf write $K "'$P'" ;;
+esac
+sync
+if [ "$(view)" != "$P" ]; then echo "@@ERR The phone did not accept the change."; exit 0; fi
+printf %s "$V" > "$B/previous"
+echo "@@OK 1"
 `)
 	return err
 }

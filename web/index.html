@@ -59,7 +59,7 @@ button.main:hover:not(:disabled){background:#3d7de4}
 <form class="f" id="conn"><label>Phone's IP address<input id="host" required placeholder="192.168.0.50" autocomplete="off"></label><label>User<input id="user" required value="defaultuser" autocomplete="off"></label><label>SSH password<input id="pass" type="password" required autocomplete="off"></label><button id="go">Connect</button></form>
 <p class="note">Turn on Developer mode and remote connection in the phone's Settings > Developer tools. The address and password are shown there.</p>
 <div id="msg" role="status">Not connected.</div>
-<div class="btns" style="margin-top:12px"><button class="main" id="send" disabled>Send to phone</button><button id="stock" disabled>Restore Commodore's screen</button></div>
+<div class="btns" style="margin-top:12px"><button class="main" id="send" disabled>Send to phone</button><button id="undo" disabled>Undo last change</button><button id="stock" disabled>Revert to Commodore's original</button></div>
 <p class="note">Unofficial, and use at your own risk. It could stop working at any time, and an OS update or factory reset will remove your image.</p>
 </section></div></main>
 <script>
@@ -132,15 +132,16 @@ V.addEventListener("wheel",e=>{if(!S.src)return;e.preventDefault();S.zoom=Math.r
 for(const n in PAL){const s=document.createElement("button");s.className="sw";s.style.background=PAL[n];s.dataset.c=PAL[n];s.title=n;s.setAttribute("aria-label",n);s.onclick=()=>{S.color=PAL[n];draw()};$("cols").append(s)}
 const p=document.createElement("input");p.type="color";p.value="#ffffff";p.className="sw";p.title="Any color";p.setAttribute("aria-label","Any color");p.style.cssText="width:46px;height:34px;background:none;border:0;cursor:pointer";p.oninput=()=>{S.color=p.value;draw()};$("cols").append(p)}
 function msg(t,c=""){$("msg").textContent=t;$("msg").className=c}
-let linked=false;
-async function call(path,body,busy,done){const bs=["go","send","stock"].map($);bs.forEach(b=>b.disabled=true);msg(busy);
+let linked=false,canUndo=false;
+async function call(path,body,busy,done){const bs=["go","send","undo","stock"].map($);bs.forEach(b=>b.disabled=true);msg(busy);
  try{const r=await fetch("api/"+path,{method:"POST",headers:{"X-Token":token},body:JSON.stringify(body)}),j=await r.json();
   if(!r.ok){if(j.newkey&&confirm(j.error+"\n\nTrust it from now on?\n"+j.newkey)){return call(path,{...body,accept:j.newkey},busy,done)}throw Error(j.error)}
-  linked=true;S.phone=j.color||"red";draw();msg(done(j),"good")}
+  linked=true;canUndo=j.undo;S.phone=j.color||"red";draw();msg(done(j),"good")}
  catch(e){msg(e instanceof TypeError?"The editor app has closed. Start it again.":e.message,"bad")}
- $("go").disabled=false;$("send").disabled=$("stock").disabled=!linked}
+ $("go").disabled=false;$("send").disabled=$("stock").disabled=!linked;$("undo").disabled=!linked||!canUndo}
 $("conn").onsubmit=e=>{e.preventDefault();linked=false;call("connect",{host:$("host").value,user:$("user").value,password:$("pass").value},"Connecting...",j=>"Connected. "+(j.stale?"The phone's firmware has been updated since your design was sent. Send it again to stay up to date.":{stock:"The phone is using Commodore's screen.",editor:"The phone is using a design from this editor.",other:"The phone is using a custom screen made some other way."}[j.mode]))};
 $("send").onclick=()=>call("apply",{lines:S.lines/100,ghosts:S.ghosts/100,color:S.color,image:S.src?bgCanvas().toDataURL("image/png").split(",")[1]:""},"Sending...",()=>"Sent. Close the phone and look at the front screen.");
+$("undo").onclick=()=>call("undo",{},"Undoing...",j=>j.mode=="stock"?"Undone. Commodore's original screen is back.":"Undone. The phone is showing its earlier screen again.");
 $("stock").onclick=()=>call("restore",{},"Restoring...",()=>"Commodore's original screen is back.");
 if(token)new EventSource("alive?t="+token);
 document.fonts.load("37px Vfd").then(draw,draw);draw();setInterval(draw,20000);

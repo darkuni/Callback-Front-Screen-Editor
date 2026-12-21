@@ -111,9 +111,19 @@ func TestPhone(t *testing.T) {
 		want("editor", false)
 	}
 	dirs, _ := filepath.Glob(home + "/.local/share/callback-front/fs-*")
-	if len(dirs) != 1 {
-		t.Fatal("old designs not cleaned", dirs)
+	if len(dirs) != 2 { // the current design and the one undo returns to
+		t.Fatal("wrong designs kept", dirs)
 	}
+	view := func() string {
+		b, _ := os.ReadFile(home + "/dconf_desktop_lipstick-jolla-home_aux_display_view")
+		return string(b)
+	}
+	for _, d := range []string{dirs[0], dirs[1]} {
+		if err := undo(c); err != nil || !strings.Contains(view(), d+"/") {
+			t.Fatal("undo", err, view(), d)
+		}
+	}
+	dirs = dirs[1:]
 	got, _ := os.ReadFile(dirs[0] + "/background.png")
 	if !bytes.Equal(got, b.Bytes()) {
 		t.Fatal("picture damaged")
@@ -127,6 +137,14 @@ func TestPhone(t *testing.T) {
 	os.WriteFile(dirs[0]+"/stock.sha", []byte("old"), 0o644)
 	want("editor", true)
 	if err := restore(c); err != nil {
+		t.Fatal(err)
+	}
+	want("stock", false)
+	if err := undo(c); err != nil {
+		t.Fatal(err)
+	}
+	want("editor", true)
+	if err := undo(c); err != nil {
 		t.Fatal(err)
 	}
 	want("stock", false)

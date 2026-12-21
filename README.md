@@ -6,7 +6,7 @@ Change what sits behind the clock on the Commodore Callback 8020's front screen.
 - Fade or remove the circuit lines and the unlit clock segments
 - Pick any text color
 - Preview it with an estimate of how the phone's screen shows color
-- Put Commodore's original screen back with one click
+- Undo your last change, or revert to Commodore's original screen, with one click
 
 It is one file. There is nothing to install, on the PC or the phone.
 
