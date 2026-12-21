@@ -35,7 +35,7 @@ It is one file. There is nothing to install, on the PC or the phone.
    - **Linux and Steam Deck (Desktop Mode):** right-click the file, choose Properties > Permissions, allow it to run, then double-click it.
 3. Design your screen, connect with the phone's IP address and password, and press **Send to phone**.
 
-The app quits by itself when you close its browser page.
+When you are done, press **Quit** at the top right, or just close the browser tab. The app shuts down a few seconds later.
 
 ## What it does to the phone
 

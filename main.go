@@ -94,6 +94,10 @@ func (a *app) handler() http.Handler {
 			Design Design `json:"design"`
 		}{s, d}, err
 	}))
+	mux.HandleFunc("POST /api/quit", a.api(func(*http.Request) (any, error) {
+		time.AfterFunc(300*time.Millisecond, func() { os.Exit(0) }) // after the reply is out
+		return struct{}{}, nil
+	}))
 	mux.HandleFunc("POST /api/undo", act(func(c Creds, _ *http.Request) error { return undo(c) }))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != a.host { // refuse other sites pointed at this port
@@ -146,15 +150,39 @@ func (a *app) alive(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	fmt.Fprint(w, ": hi\n\n")
 	w.(http.Flusher).Flush()
-	<-r.Context().Done()
+	// Regular pings notice a page that vanished without closing its connection.
+	ping := time.NewTicker(15 * time.Second)
+	defer ping.Stop()
+	for open := true; open; {
+		select {
+		case <-r.Context().Done():
+			open = false
+		case <-ping.C:
+			if _, err := fmt.Fprint(w, ": hi\n\n"); err != nil {
+				open = false
+			}
+			w.(http.Flusher).Flush()
+		}
+	}
 	a.emu.Lock()
 	defer a.emu.Unlock()
 	if a.streams--; a.streams == 0 {
-		a.idle = time.AfterFunc(8*time.Second, func() {
-			a.mu.Lock() // let a send in progress finish
-			os.Exit(0)
-		})
+		a.quitIn(8 * time.Second)
 	}
+}
+
+// quitIn ends the app after a while unless a page connects first. The caller
+// holds emu.
+func (a *app) quitIn(d time.Duration) {
+	a.idle = time.AfterFunc(d, func() {
+		a.mu.Lock() // let a send in progress finish
+		a.emu.Lock()
+		if a.streams == 0 {
+			os.Exit(0)
+		}
+		a.emu.Unlock()
+		a.mu.Unlock()
+	})
 }
 
 func openBrowser(u string) error {
@@ -180,6 +208,9 @@ func main() {
 	u := "http://" + a.host + "/#" + a.token
 	fmt.Println("Callback Front Screen Editor is running. If no browser opened, go to:\n" + u)
 	if !*noOpen {
+		a.emu.Lock()
+		a.quitIn(2 * time.Minute) // in case no page ever opens
+		a.emu.Unlock()
 		openBrowser(u)
 	}
 	log.Fatal(http.Serve(l, a.handler()))

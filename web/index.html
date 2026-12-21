@@ -6,7 +6,9 @@
 *{box-sizing:border-box}
 body{margin:0;background:#15171c;color:#e7e8ec;font:15px/1.45 system-ui,"Segoe UI",sans-serif}
 main{max-width:1060px;margin:0 auto;padding:22px 24px 40px;display:grid;grid-template-columns:360px 1fr;gap:20px 36px}
-h1{font-size:21px;margin:0;grid-column:1/-1;font-weight:650}
+header{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:16px}
+h1{font-size:21px;margin:0;font-weight:650}
+#bye{max-width:520px;margin:18vh auto;padding:0 24px;text-align:center}
 h2{font-size:14px;margin:0 0 10px;font-weight:650;color:#aeb4c2}
 section{border-top:1px solid #30343e;padding:14px 0 16px}
 .left{position:sticky;top:20px;align-self:start}
@@ -36,7 +38,7 @@ button.main:hover:not(:disabled){background:#3d7de4}
 .note{color:#aeb4c2;font-size:13px;margin:6px 0 0}
 @media(max-width:860px){main{grid-template-columns:1fr}.left{position:static}.f{grid-template-columns:1fr}}
 </style></head><body><main>
-<h1>Callback Front Screen Editor</h1>
+<header><h1>Callback Front Screen Editor</h1><button id="quit" title="Closes the app. Closing this browser tab does the same.">Quit</button></header>
 <div class="left">
 <canvas id="view" width="720" height="900" aria-label="Front screen preview"></canvas>
 <label class="chk"><input type="checkbox" id="panel" checked> Show it the way the phone's screen does</label>
@@ -151,6 +153,8 @@ $("load").onclick=()=>{if(S.src&&!confirm("Replace the design you are working on
 $("save").onclick=()=>{const a=document.createElement("a");a.href=bgCanvas().toDataURL("image/png");a.download="callback-front-screen.png";a.click()};
 $("undo").onclick=()=>call("undo",{},"Undoing...",j=>j.mode=="stock"?"Undone. Commodore's original screen is back.":"Undone. The phone is showing its earlier screen again.");
 $("stock").onclick=()=>call("restore",{},"Restoring...",()=>"Commodore's original screen is back.");
-if(token)new EventSource("alive?t="+token);
-document.fonts.load("37px Vfd").then(draw,draw);draw();setInterval(draw,20000);
+const alive=token?new EventSource("alive?t="+token):null;
+$("quit").onclick=async()=>{$("quit").disabled=true;try{await fetch("api/quit",{method:"POST",headers:{"X-Token":token}})}catch{}
+ alive&&alive.close();clearInterval(tick);document.body.innerHTML='<div id="bye"><h1>The editor has closed</h1><p>Your phone keeps its screen. You can close this tab.</p></div>';window.close()};
+document.fonts.load("37px Vfd").then(draw,draw);draw();const tick=setInterval(draw,20000);
 </script></body></html>
