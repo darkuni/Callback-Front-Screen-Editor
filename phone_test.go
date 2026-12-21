@@ -123,6 +123,9 @@ func TestPhone(t *testing.T) {
 			t.Fatal("undo", err, view(), d)
 		}
 	}
+	if d, err := load(c); err != nil || d != (Design{Lines: 1, Ghosts: 1, Color: "#ffffff", Image: img}) {
+		t.Fatalf("load %.80v %v", d, err)
+	}
 	dirs = dirs[1:]
 	got, _ := os.ReadFile(dirs[0] + "/background.png")
 	if !bytes.Equal(got, b.Bytes()) {
@@ -140,6 +143,9 @@ func TestPhone(t *testing.T) {
 		t.Fatal(err)
 	}
 	want("stock", false)
+	if d, err := load(c); err != nil || d != (Design{Lines: 1, Ghosts: 1}) {
+		t.Fatal("load stock", d, err)
+	}
 	if err := undo(c); err != nil {
 		t.Fatal(err)
 	}

@@ -63,6 +63,30 @@ func patchDisplay(src string, d Design) (string, error) {
 	return src, nil
 }
 
+var (
+	linesRe  = regexp.MustCompile(`(?m)^ {8}opacity: ([0-9.]+)$`)
+	ghostsRe = regexp.MustCompile(`(?m)^ {16}opacity: ([0-9.]+)$`)
+	colorRe  = regexp.MustCompile(`litColor: "(#[0-9a-fA-F]{6})"`)
+)
+
+// readDesign works a design's settings back out of its files.
+func readDesign(display, text, image string) (Design, error) {
+	l, g := linesRe.FindStringSubmatch(display), ghostsRe.FindStringSubmatch(text)
+	if l == nil || g == nil {
+		return Design{}, fmt.Errorf("The phone's current screen was made in a way this editor cannot read.")
+	}
+	lv, _ := strconv.ParseFloat(l[1], 64)
+	gv, _ := strconv.ParseFloat(g[1], 64)
+	d := Design{Lines: clamp(lv / 0.85), Ghosts: clamp(gv / 0.9)}
+	if c := colorRe.FindStringSubmatch(display); c != nil {
+		d.Color = c[1]
+	}
+	if strings.Contains(display, `"background.png"`) {
+		d.Image = image
+	}
+	return d, nil
+}
+
 func patchText(src string, d Design) (string, error) {
 	return swap(src, "                opacity: 0.9\n", fmt.Sprintf("                opacity: %.3f\n", 0.9*clamp(d.Ghosts)))
 }

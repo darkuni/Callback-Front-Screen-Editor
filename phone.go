@@ -247,6 +247,22 @@ esac
 	return err
 }
 
+// load reads the design the phone is showing now.
+func load(c Creds) (Design, error) {
+	r, err := run(c, `
+D=$(dirname "$(view)")
+if [ ! -f "$D/AuxDisplay.qml" ] || [ ! -f "$D/VfdText.qml" ]; then echo "@@ERR The phone's current screen was made in a way this editor cannot read."; exit 0; fi
+echo "@@DISPLAY $(base64 < "$D/AuxDisplay.qml" | tr -d '\n')"
+echo "@@TEXT $(base64 < "$D/VfdText.qml" | tr -d '\n')"
+if [ -f "$D/background.png" ]; then echo "@@IMAGE $(head -c 2000000 "$D/background.png" | base64 | tr -d '\n')"; fi
+echo "@@OK 1"
+`)
+	if err != nil {
+		return Design{}, err
+	}
+	return readDesign(unb64(r["DISPLAY"]), unb64(r["TEXT"]), r["IMAGE"])
+}
+
 // undo swaps the current screen with the one before it, so undoing twice
 // returns to where it started.
 func undo(c Creds) error {

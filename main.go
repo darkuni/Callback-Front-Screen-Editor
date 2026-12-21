@@ -80,6 +80,20 @@ func (a *app) handler() http.Handler {
 		return apply(c, d)
 	}))
 	mux.HandleFunc("POST /api/restore", act(func(c Creds, _ *http.Request) error { return restore(c) }))
+	mux.HandleFunc("POST /api/load", a.api(func(*http.Request) (any, error) {
+		if a.creds == nil {
+			return nil, errors.New("Connect to the phone first.")
+		}
+		d, err := load(*a.creds)
+		if err != nil {
+			return nil, err
+		}
+		s, _, err := inspect(*a.creds)
+		return struct {
+			Status
+			Design Design `json:"design"`
+		}{s, d}, err
+	}))
 	mux.HandleFunc("POST /api/undo", act(func(c Creds, _ *http.Request) error { return undo(c) }))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != a.host { // refuse other sites pointed at this port
