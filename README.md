@@ -11,6 +11,8 @@ Change what sits behind the clock on the Commodore Callback 8020's front screen.
 
 It is one file. There is nothing to install, on the PC or the phone.
 
+**[Download the latest version](https://github.com/darkuni/Callback-Front-Screen-Editor/releases/latest)** for Windows, Linux / Steam Deck or Mac.
+
 ## Read this first
 
 **Use this at your own risk.** This is an unofficial tool, provided as is, with no warranty of any kind. You are responsible for what you do with your phone.
