@@ -70,6 +70,10 @@ Your password is kept in memory only. The editor remembers each phone's SSH fing
 
     go build .
 
+## License
+
+[MIT](LICENSE). The app also includes Go's SSH library, which has its own [BSD license](vendor/golang.org/x/crypto/LICENSE).
+
 Commodore's and Jolla's screen files are proprietary and are not included here. The clock font, VFD Nova, is marked public domain by its [source](https://www.fontspace.com/vfd-nova-font-f99475).
 
 This is an unofficial project. It is not made or endorsed by Commodore or Jolla.
