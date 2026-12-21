@@ -1,0 +1,248 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image/png"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+)
+
+const key = "/desktop/lipstick-jolla-home/aux_display_view"
+
+// prelude finds the session bus when SSH did not hand it over, and names the
+// stock and private folders.
+const prelude = `
+if [ "$(id -u)" = 0 ]; then echo "@@ERR Log in as the normal phone user, not root."; exit 0; fi
+R=/run/user/$(id -u)
+if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then
+  for s in $R/dbus/user_bus_socket $R/bus; do
+    if [ -S "$s" ]; then export DBUS_SESSION_BUS_ADDRESS=unix:path=$s; break; fi
+  done
+fi
+S=/usr/share/feature-commodore/auxdisplay
+B="$HOME/.local/share/callback-front"
+K=` + key + `
+if [ ! -f "$S/AuxDisplay.qml" ]; then echo "@@ERR This does not look like a Commodore Callback: its front screen files are missing."; exit 0; fi
+`
+
+type Creds struct {
+	Host     string `json:"host"`
+	User     string `json:"user"`
+	Password string `json:"password"`
+	Accept   string `json:"accept"` // a changed host key the person approved
+}
+
+type hostKeyChanged struct{ fp string }
+
+func (h hostKeyChanged) Error() string {
+	return "This phone's identity has changed since last time. That is normal after a factory reset, or if another device now has this address."
+}
+
+func knownPath() string {
+	d, err := os.UserConfigDir()
+	if err != nil {
+		d = os.TempDir()
+	}
+	return filepath.Join(d, "callback-front-screen-editor", "known-phones.json")
+}
+
+func checkHost(host, fp, accept string) error {
+	known := map[string]string{}
+	p := knownPath()
+	if b, err := os.ReadFile(p); err == nil {
+		json.Unmarshal(b, &known)
+	}
+	if old := known[host]; old == fp {
+		return nil
+	} else if old != "" && accept != fp {
+		return hostKeyChanged{fp}
+	}
+	known[host] = fp
+	b, _ := json.MarshalIndent(known, "", "  ")
+	os.MkdirAll(filepath.Dir(p), 0o700)
+	return os.WriteFile(p, b, 0o600)
+}
+
+func run(c Creds, script string) (map[string]string, error) {
+	addr := strings.TrimSpace(c.Host)
+	if _, _, err := net.SplitHostPort(addr); err != nil {
+		addr = net.JoinHostPort(addr, "22")
+	}
+	var hostErr error
+	cl, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{
+		User: c.User,
+		Auth: []ssh.AuthMethod{ssh.Password(c.Password), ssh.KeyboardInteractive(func(_, _ string, q []string, _ []bool) ([]string, error) {
+			a := make([]string, len(q))
+			for i := range a {
+				a[i] = c.Password
+			}
+			return a, nil
+		})},
+		HostKeyCallback: func(_ string, _ net.Addr, k ssh.PublicKey) error {
+			hostErr = checkHost(addr, ssh.FingerprintSHA256(k), c.Accept)
+			return hostErr
+		},
+		Timeout: 10 * time.Second,
+	})
+	if hostErr != nil {
+		return nil, hostErr
+	}
+	if err != nil {
+		if strings.Contains(err.Error(), "unable to authenticate") {
+			return nil, errors.New("The phone refused that password. Use the one shown in Settings > Developer tools.")
+		}
+		return nil, fmt.Errorf("Could not reach the phone at %s. Check that it is awake, on the same Wi-Fi, and has remote connection turned on in Developer tools. (%v)", addr, err)
+	}
+	defer cl.Close()
+	kill := time.AfterFunc(60*time.Second, func() { cl.Close() })
+	defer kill.Stop()
+	s, err := cl.NewSession()
+	if err != nil {
+		return nil, err
+	}
+	defer s.Close()
+	var out, errb bytes.Buffer
+	s.Stdin, s.Stdout, s.Stderr = strings.NewReader(prelude+script), &out, &errb
+	rerr := s.Run("bash -l -s")
+	res := map[string]string{}
+	for _, l := range strings.Split(out.String(), "\n") {
+		if strings.HasPrefix(l, "@@") {
+			k, v, _ := strings.Cut(l[2:], " ")
+			res[k] = strings.TrimSpace(v)
+		}
+	}
+	if e := res["ERR"]; e != "" {
+		return nil, errors.New(e)
+	}
+	if _, ok := res["OK"]; !ok {
+		return nil, fmt.Errorf("The phone did not finish the job. (%v) %s", rerr, strings.TrimSpace(errb.String()))
+	}
+	return res, nil
+}
+
+func unb64(s string) string { b, _ := base64.StdEncoding.DecodeString(s); return string(b) }
+func b64(s string) string   { return base64.StdEncoding.EncodeToString([]byte(s)) }
+func sum(a, b string) string {
+	h := sha256.Sum256([]byte(a + "\x00" + b))
+	return hex.EncodeToString(h[:])
+}
+
+type Status struct {
+	Mode  string `json:"mode"`  // stock, editor or other
+	Color string `json:"color"` // the phone's own color name
+	Stale bool   `json:"stale"` // the firmware's files changed since the design was sent
+}
+
+type stock struct{ display, text string }
+
+func inspect(c Creds) (Status, stock, error) {
+	r, err := run(c, `
+echo "@@DISPLAY $(base64 < "$S/AuxDisplay.qml" | tr -d '\n')"
+echo "@@TEXT $(base64 < "$S/VfdText.qml" | tr -d '\n')"
+V=$(dconf read $K | tr -d "'")
+echo "@@VIEW $V"
+echo "@@COLOR $(dconf read /desktop/lipstick-jolla-home/aux_display_color | tr -d "'")"
+echo "@@MADE $(cat "$(dirname "$V")/stock.sha" 2>/dev/null)"
+echo "@@OK 1"
+`)
+	if err != nil {
+		return Status{}, stock{}, err
+	}
+	st := stock{unb64(r["DISPLAY"]), unb64(r["TEXT"])}
+	s := Status{Mode: "other", Color: r["COLOR"]}
+	if strings.HasPrefix(r["VIEW"], "/usr/share/") {
+		s.Mode = "stock"
+	} else if strings.Contains(r["VIEW"], "/callback-front/fs-") {
+		s.Mode = "editor"
+		s.Stale = r["MADE"] != sum(st.display, st.text)
+	}
+	return s, st, nil
+}
+
+func apply(c Creds, d Design) error {
+	if d.Image != "" {
+		raw, err := base64.StdEncoding.DecodeString(d.Image)
+		if err != nil || len(raw) > 1<<20 {
+			return errors.New("The background picture could not be read.")
+		}
+		if cfg, err := png.DecodeConfig(bytes.NewReader(raw)); err != nil || cfg.Width != 128 || cfg.Height != 160 {
+			return errors.New("The background picture must be a 128x160 PNG.")
+		}
+	}
+	_, st, err := inspect(c)
+	if err != nil {
+		return err
+	}
+	disp, err := patchDisplay(st.display, d)
+	if err != nil {
+		return err
+	}
+	text, err := patchText(st.text, d)
+	if err != nil {
+		return err
+	}
+	// A new folder each time: the phone caches these files by path, so
+	// overwriting them in place would not show until a restart.
+	name := fmt.Sprintf("fs-%d", time.Now().UnixMilli())
+	var b strings.Builder
+	fmt.Fprintf(&b, "N=%s\nset -e\ntrap 'echo \"@@ERR The phone could not save the design. Its storage may be full.\"' ERR\n", name)
+	b.WriteString("mkdir -p \"$B\"\ncp -r \"$S\" \"$B/$N\"\n")
+	put := func(f, data64 string) {
+		fmt.Fprintf(&b, "base64 -d > \"$B/$N/%s\" <<'EOF'\n%s\nEOF\n", f, wrap(data64))
+	}
+	put("AuxDisplay.qml", b64(disp))
+	put("VfdText.qml", b64(text))
+	put("stock.sha", b64(sum(st.display, st.text)))
+	if d.Image != "" {
+		put("background.png", d.Image)
+	}
+	b.WriteString(`trap - ERR
+set +e
+dconf write $K "'$B/$N/AuxDisplay.qml'"
+sync
+if [ "$(dconf read $K)" != "'$B/$N/AuxDisplay.qml'" ]; then
+  rm -rf "$B/$N"
+  echo "@@ERR The phone did not accept the setting. Your front screen was not changed."
+  exit 0
+fi
+sleep 1
+for o in "$B"/fs-*; do
+  if [ -d "$o" ] && [ "$o" != "$B/$N" ]; then rm -rf "$o"; fi
+done
+echo "@@OK 1"
+`)
+	_, err = run(c, b.String())
+	return err
+}
+
+func restore(c Creds) error {
+	_, err := run(c, `
+dconf reset $K
+sync
+case "$(dconf read $K)" in
+  "'$S/"*) echo "@@OK 1" ;;
+  *) echo "@@ERR The phone did not go back to stock." ;;
+esac
+`)
+	return err
+}
+
+func wrap(s string) string {
+	var b strings.Builder
+	for len(s) > 76 {
+		b.WriteString(s[:76] + "\n")
+		s = s[76:]
+	}
+	return b.String() + s
+}
