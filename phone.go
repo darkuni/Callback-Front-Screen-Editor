@@ -12,7 +12,9 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -75,13 +77,32 @@ func checkHost(host, fp, accept string) error {
 	return os.WriteFile(p, b, 0o600)
 }
 
+var signInLimit, jobLimit = 20 * time.Second, 60 * time.Second
+
+// dial puts a time limit on everything: ssh.Dial's own limit covers only the
+// TCP connection, so a phone that then goes quiet would hang it forever.
+func dial(addr string, cfg *ssh.ClientConfig) (*ssh.Client, error) {
+	conn, err := net.DialTimeout("tcp", addr, 10*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	conn.SetDeadline(time.Now().Add(signInLimit))
+	c, chans, reqs, err := ssh.NewClientConn(conn, addr, cfg)
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	conn.SetDeadline(time.Now().Add(jobLimit))
+	return ssh.NewClient(c, chans, reqs), nil
+}
+
 func run(c Creds, script string) (map[string]string, error) {
 	addr := strings.TrimSpace(c.Host)
 	if _, _, err := net.SplitHostPort(addr); err != nil {
 		addr = net.JoinHostPort(addr, "22")
 	}
 	var hostErr error
-	cl, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{
+	cl, err := dial(addr, &ssh.ClientConfig{
 		User: c.User,
 		Auth: []ssh.AuthMethod{ssh.Password(c.Password), ssh.KeyboardInteractive(func(_, _ string, q []string, _ []bool) ([]string, error) {
 			a := make([]string, len(q))
@@ -94,7 +115,6 @@ func run(c Creds, script string) (map[string]string, error) {
 			hostErr = checkHost(addr, ssh.FingerprintSHA256(k), c.Accept)
 			return hostErr
 		},
-		Timeout: 10 * time.Second,
 	})
 	if hostErr != nil {
 		return nil, hostErr
@@ -103,11 +123,12 @@ func run(c Creds, script string) (map[string]string, error) {
 		if strings.Contains(err.Error(), "unable to authenticate") {
 			return nil, errors.New("The phone refused that password. Use the one shown in Settings > Developer tools.")
 		}
+		if runtime.GOOS == "darwin" && (errors.Is(err, syscall.EHOSTUNREACH) || errors.Is(err, os.ErrDeadlineExceeded)) {
+			return nil, fmt.Errorf("Could not reach the phone at %s. macOS may be blocking it: open System Settings > Privacy & Security > Local Network, turn on Callback Front Screen Editor, then quit and reopen this app. Also check that the phone is awake, on the same Wi-Fi, and has remote connection turned on. (%v)", addr, err)
+		}
 		return nil, fmt.Errorf("Could not reach the phone at %s. Check that it is awake, on the same Wi-Fi, and has remote connection turned on in Developer tools. (%v)", addr, err)
 	}
 	defer cl.Close()
-	kill := time.AfterFunc(60*time.Second, func() { cl.Close() })
-	defer kill.Stop()
 	s, err := cl.NewSession()
 	if err != nil {
 		return nil, err

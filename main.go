@@ -94,10 +94,18 @@ func (a *app) handler() http.Handler {
 			Design Design `json:"design"`
 		}{s, d}, err
 	}))
-	mux.HandleFunc("POST /api/quit", a.api(func(*http.Request) (any, error) {
-		time.AfterFunc(300*time.Millisecond, func() { os.Exit(0) }) // after the reply is out
-		return struct{}{}, nil
-	}))
+	// Not wrapped in api: quitting must work even while a job is stuck.
+	mux.HandleFunc("POST /api/quit", func(w http.ResponseWriter, r *http.Request) {
+		if !a.ok(r.Header.Get("X-Token")) {
+			http.Error(w, "bad token", http.StatusForbidden)
+			return
+		}
+		fmt.Fprint(w, "{}")
+		time.AfterFunc(300*time.Millisecond, func() { // after the reply is out
+			a.finish()
+			os.Exit(0)
+		})
+	})
 	mux.HandleFunc("POST /api/undo", act(func(c Creds, _ *http.Request) error { return undo(c) }))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != a.host { // refuse other sites pointed at this port
@@ -171,6 +179,16 @@ func (a *app) alive(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// finish gives a job in progress a few seconds to end. Stopping one early is
+// safe: the phone's setting is only switched once a design is fully copied.
+func (a *app) finish() {
+	for end := time.Now().Add(4 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		if a.mu.TryLock() {
+			return
+		}
+	}
+}
+
 // quitIn ends the app after a while unless a page connects first. The caller
 // holds emu.
 func (a *app) quitIn(d time.Duration) {
@@ -207,11 +225,15 @@ func main() {
 	a := &app{host: l.Addr().String(), token: hex.EncodeToString(b)}
 	u := "http://" + a.host + "/#" + a.token
 	fmt.Println("Callback Front Screen Editor is running. If no browser opened, go to:\n" + u)
-	if !*noOpen {
-		a.emu.Lock()
-		a.quitIn(2 * time.Minute) // in case no page ever opens
-		a.emu.Unlock()
-		openBrowser(u)
+	go func() { log.Fatal(http.Serve(l, a.handler())) }()
+	if *noOpen {
+		select {}
 	}
-	log.Fatal(http.Serve(l, a.handler()))
+	a.emu.Lock()
+	a.quitIn(2 * time.Minute) // in case no page ever opens
+	a.emu.Unlock()
+	runUI(func() {
+		fmt.Println("opening the page")
+		openBrowser(u)
+	}, a.finish)
 }

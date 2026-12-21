@@ -36,9 +36,20 @@ jobs:
           curl -sf -X POST -H "X-Token: $T" "${A}api/quit"
           wait $!
           echo "started, served its page and quit"
-          open "/tmp/m/Callback Front Screen Editor.app"
+          cp -R "/tmp/m/Callback Front Screen Editor.app" /tmp/
+          APP="/tmp/Callback Front Screen Editor.app"
+          open --stdout /tmp/app.txt "$APP"
           sleep 5
           pgrep -fl CallbackFrontScreenEditor
+          open "$APP" # a second double-click must open the page again
+          sleep 3
+          cat /tmp/app.txt
+          test "$(grep -c 'opening the page' /tmp/app.txt)" = 2
+          test "$(pgrep -f MacOS/CallbackFrontScreenEditor | wc -l)" -eq 1
+          osascript -e 'tell application id "com.monroeworld.callback-front-screen-editor" to quit'
+          sleep 3
+          ! pgrep -fl MacOS/CallbackFrontScreenEditor
+          echo "double-click twice and quit from the Dock both work"
       - uses: actions/upload-artifact@v4
         with: { name: mac, path: dist/*.dmg }
   release:

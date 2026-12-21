@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -167,6 +168,31 @@ func TestPhone(t *testing.T) {
 	}
 	if _, err := patchDisplay("new firmware", Design{}); err == nil {
 		t.Fatal("unknown firmware accepted")
+	}
+}
+
+// A phone that accepts the connection and then says nothing must not hang the
+// app, nor stop it from quitting.
+func TestQuietPhone(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	old := signInLimit
+	signInLimit = time.Second
+	defer func() { signInLimit = old }()
+	start := time.Now()
+	_, _, err = inspect(Creds{Host: l.Addr().String(), User: "x", Password: "x"})
+	if err == nil || time.Since(start) > 5*time.Second {
+		t.Fatal(err, time.Since(start))
+	}
+	a := &app{}
+	a.mu.Lock()
+	start = time.Now()
+	a.finish()
+	if time.Since(start) > 6*time.Second {
+		t.Fatal("quit waits for a stuck job")
 	}
 }
 

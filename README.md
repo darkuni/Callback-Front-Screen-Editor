@@ -34,11 +34,23 @@ It is one file. There is nothing to install, on the PC or the phone.
 1. Put the phone and PC on the same Wi-Fi.
 2. Run the editor. It opens in your web browser.
    - **Windows:** double-click the `.exe`. Windows may warn that the publisher is unknown, because the app is not signed.
-   - **Mac (macOS 11 or later):** open the `.dmg` and drag the app to Applications. The app is not signed with an Apple certificate, so macOS blocks it the first time. Try to open it once, then go to System Settings > Privacy & Security and choose **Open Anyway**. If macOS asks to let it find devices on your local network, allow it, or it cannot reach the phone.
+   - **Mac (macOS 11 or later):** see [Mac: first run](#mac-first-run).
    - **Linux and Steam Deck (Desktop Mode):** right-click the file, choose Properties > Permissions, allow it to run, then double-click it.
 3. Design your screen, connect with the phone's IP address and password, and press **Send to phone**.
 
 When you are done, press **Quit** at the top right, or just close the browser tab. The app shuts down a few seconds later.
+
+### Mac: first run
+
+macOS asks for two approvals the first time, because the app is not signed with an Apple certificate.
+
+1. Open the `.dmg`, drag the app to Applications, and open it from there. macOS blocks it.
+2. Go to **System Settings > Privacy & Security**, scroll down, and choose **Open Anyway**.
+3. When you connect to the phone, macOS asks to let the app find devices on your local network. Choose **Allow**.
+
+If it still cannot reach the phone, open **System Settings > Privacy & Security > Local Network** and turn the app on. Then quit the app and open it again.
+
+If you closed the page by accident, click the app in the Dock to bring it back.
 
 ## What it does to the phone
 
