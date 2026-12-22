@@ -35,7 +35,7 @@ It is one file. There is nothing to install, on the PC or the phone.
 2. Run the editor. It opens in your web browser.
    - **Windows:** double-click the `.exe`. Windows may warn that the publisher is unknown, because the app is not signed.
    - **Mac (macOS 11 or later):** see [Mac: first run](#mac-first-run).
-   - **Linux and Steam Deck (Desktop Mode):** right-click the file, choose Properties > Permissions, allow it to run, then double-click it.
+   - **Linux and Steam Deck (Desktop Mode):** use `CallbackFrontScreenEditor-linux`, or `CallbackFrontScreenEditor-linux-arm64` on ARM devices such as the Steam Frame. Right-click the file, choose Properties > Permissions, allow it to run, then double-click it.
 3. Design your screen, connect with the phone's IP address and password, and press **Send to phone**.
 
 When you are done, press **Quit** at the top right, or just close the browser tab. The app shuts down a few seconds later.
