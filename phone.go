@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -36,6 +37,8 @@ S=/usr/share/feature-commodore/auxdisplay
 B="$HOME/.local/share/callback-front"
 K=` + key + `
 view() { dconf read $K | tr -d "'"; }
+LD=${CB_LED_DIR:-/sys/class/leds/aw91xxx_led}
+U="$HOME/.config/systemd/user"
 if [ ! -f "$S/AuxDisplay.qml" ]; then echo "@@ERR This does not look like a Commodore Callback: its front screen files are missing."; exit 0; fi
 `
 
@@ -165,6 +168,8 @@ type Status struct {
 	Color string `json:"color"` // the phone's own color name
 	Undo  bool   `json:"undo"`  // there is an earlier screen to go back to
 	Stale bool   `json:"stale"` // the firmware's files changed since the design was sent
+	LED   int    `json:"led"`   // notification LED brightness 0-255, -1 if it cannot be set
+	Kept  bool   `json:"kept"`  // the LED level is set again at every start
 }
 
 type stock struct{ display, text string }
@@ -179,13 +184,18 @@ if [ -f "$P" ] && [ "$P" != "$V" ]; then echo "@@UNDO 1"; fi
 echo "@@VIEW $V"
 echo "@@COLOR $(dconf read /desktop/lipstick-jolla-home/aux_display_color | tr -d "'")"
 echo "@@MADE $(cat "$(dirname "$V")/stock.sha" 2>/dev/null)"
+if [ -w "$LD/brightness" ]; then echo "@@LED $(cat "$LD/brightness")"; fi
+if [ -f "$U/callback-front-leds.service" ]; then echo "@@KEPT 1"; fi
 echo "@@OK 1"
 `)
 	if err != nil {
 		return Status{}, stock{}, err
 	}
 	st := stock{unb64(r["DISPLAY"]), unb64(r["TEXT"])}
-	s := Status{Mode: "other", Color: r["COLOR"], Undo: r["UNDO"] != ""}
+	s := Status{Mode: "other", Color: r["COLOR"], Undo: r["UNDO"] != "", LED: -1, Kept: r["KEPT"] != ""}
+	if v, err := strconv.Atoi(r["LED"]); err == nil {
+		s.LED = v
+	}
 	if strings.HasPrefix(r["VIEW"], "/usr/share/") {
 		s.Mode = "stock"
 	} else if strings.Contains(r["VIEW"], "/callback-front/fs-") {
@@ -298,6 +308,68 @@ esac
 sync
 if [ "$(view)" != "$P" ]; then echo "@@ERR The phone did not accept the change."; exit 0; fi
 printf %s "$V" > "$B/previous"
+echo "@@OK 1"
+`)
+	return err
+}
+
+const noLED = "This phone's notification LED brightness cannot be changed from here. Nothing was changed."
+
+// setLED sets the notification LEDs' brightness now, and installs a small
+// job in the user's own systemd folder that sets it again after each start.
+// No root and no system files: the driver lets any user write the level.
+func setLED(c Creds, level int) error {
+	if level < 0 || level > 255 {
+		return errors.New("The LED level must be from 0 to 255.")
+	}
+	_, err := run(c, fmt.Sprintf(`
+N=%d
+if [ ! -w "$LD/brightness" ]; then echo "@@ERR %s"; exit 0; fi
+mkdir -p "$B" "$U/default.target.wants"
+[ -f "$B/led-stock" ] || cat "$LD/brightness" > "$B/led-stock"
+echo $N > "$LD/brightness"
+cat > "$U/callback-front-leds.service" <<EOF
+[Unit]
+Description=Callback Front Screen Editor: notification LED brightness
+
+[Service]
+Type=oneshot
+# Waits for the phone to finish starting, which also lights the LEDs.
+ExecStart=/bin/sh -c 'sleep 20; echo $N > $LD/brightness'
+
+[Install]
+WantedBy=default.target
+EOF
+ln -sf ../callback-front-leds.service "$U/default.target.wants/callback-front-leds.service"
+systemctl --user daemon-reload >/dev/null 2>&1
+sync
+if [ "$(cat "$LD/brightness")" != "$N" ]; then echo "@@ERR The phone did not accept the new LED level."; exit 0; fi
+echo "@@OK 1"
+`, level, noLED))
+	return err
+}
+
+// resetLED puts back the level the phone had before this editor changed it,
+// and removes the start-up job.
+func resetLED(c Creds) error {
+	_, err := run(c, `
+if [ ! -w "$LD/brightness" ]; then echo "@@ERR `+noLED+`"; exit 0; fi
+O=$(cat "$B/led-stock" 2>/dev/null); case "$O" in ''|*[!0-9]*) O=32 ;; esac
+echo $O > "$LD/brightness"
+rm -f "$U/default.target.wants/callback-front-leds.service" "$U/callback-front-leds.service" "$B/led-stock"
+systemctl --user daemon-reload >/dev/null 2>&1
+echo "@@OK 1"
+`)
+	return err
+}
+
+// testLED asks the phone to play a short animation so the level can be seen.
+func testLED(c Creds) error {
+	_, err := run(c, `
+m() { dbus-send --system --print-reply --type=method_call --dest=com.nokia.mce /com/nokia/mce/request com.nokia.mce.request.$1 string:PatternSilentModeEnabled >/dev/null 2>&1; }
+if ! m req_led_pattern_activate; then echo "@@ERR The phone would not play a test animation. Turn Silent mode on and off to see the LEDs instead."; exit 0; fi
+sleep 2
+m req_led_pattern_deactivate
 echo "@@OK 1"
 `)
 	return err

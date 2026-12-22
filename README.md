@@ -7,6 +7,7 @@ Change what sits behind the clock on the Commodore Callback 8020's front screen.
 - Pick any text color
 - Preview it with an estimate of how the phone's screen shows color
 - Load the phone's current picture and settings back into the editor, or save the picture to your PC
+- Dim, brighten or turn off the five notification LEDs. The level stays after a restart.
 - Undo your last change, or revert to Commodore's original screen, with one click
 
 It is one file. There is nothing to install, on the PC or the phone.
@@ -57,6 +58,8 @@ If you closed the page by accident, click the app in the Dock to bring it back.
 It does not use root or change any system files. It copies the front screen's files into `~/.local/share/callback-front`, edits that copy, and changes one user setting to point at it:
 
     /desktop/lipstick-jolla-home/aux_display_view
+
+For the notification LEDs, it writes the level to `/sys/class/leds/aw91xxx_led/brightness`, which the phone lets the normal user change. To keep the level after a restart, it adds a small job to your own user folder: `~/.config/systemd/user/callback-front-leds.service`. **Back to Commodore's level** puts the old level back and removes that job.
 
 To undo it by hand, log in over SSH as `defaultuser` and run:
 

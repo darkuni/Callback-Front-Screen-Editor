@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -34,6 +35,9 @@ func fakePhone(t *testing.T) (string, string) {
 	t.Cleanup(func() { os.RemoveAll(home) })
 	os.MkdirAll(home+"/bin", 0o755)
 	os.WriteFile(home+"/bin/dconf", []byte(dconfStub), 0o755)
+	os.MkdirAll(home+"/led", 0o755)
+	os.WriteFile(home+"/led/brightness", []byte("32\n"), 0o666)
+	os.WriteFile(home+"/bin/dbus-send", []byte("#!/bin/sh\necho \"$@\" >> $HOME/dbus.log\n"), 0o755)
 	os.WriteFile(home+"/.bash_profile", []byte("PATH=$HOME/bin:$PATH; echo NOTICE noise\n"), 0o644)
 	exec.Command("chown", "-R", "65534:65534", home).Run()
 	os.Chmod(home, 0o755)
@@ -68,7 +72,7 @@ func fakePhone(t *testing.T) (string, string) {
 						r.Reply(true, nil)
 						if r.Type == "exec" {
 							cmd := exec.Command("setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", "bash", "-c", string(r.Payload[4:]))
-							cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
+							cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "CB_LED_DIR=" + home + "/led"}
 							cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = home, ch, ch, ch.Stderr()
 							cmd.Run()
 							ch.SendRequest("exit-status", false, []byte{0, 0, 0, 0})
@@ -155,6 +159,45 @@ func TestPhone(t *testing.T) {
 		t.Fatal(err)
 	}
 	want("stock", false)
+	// LEDs: set, kept after restarts, tested, then put back.
+	led := func() string { b, _ := os.ReadFile(home + "/led/brightness"); return strings.TrimSpace(string(b)) }
+	unit := home + "/.config/systemd/user/callback-front-leds.service"
+	if setLED(c, 300) == nil {
+		t.Fatal("bad level accepted")
+	}
+	for _, v := range []int{4, 0} {
+		if err := setLED(c, v); err != nil || led() != strconv.Itoa(v) {
+			t.Fatal("set led", v, err, led())
+		}
+	}
+	if s, _, _ := inspect(c); s.LED != 0 || !s.Kept {
+		t.Fatalf("led status %+v", s)
+	}
+	if u, _ := os.ReadFile(unit); !strings.Contains(string(u), "echo 0 > "+home+"/led/brightness") {
+		t.Fatal("unit", string(u))
+	}
+	if _, err := os.Readlink(home + "/.config/systemd/user/default.target.wants/callback-front-leds.service"); err != nil {
+		t.Fatal("not enabled", err)
+	}
+	if err := testLED(c); err != nil {
+		t.Fatal(err)
+	}
+	if err := resetLED(c); err != nil || led() != "32" {
+		t.Fatal("reset", err, led())
+	}
+	if _, err := os.Stat(unit); err == nil {
+		t.Fatal("unit left behind")
+	}
+	if s, _, _ := inspect(c); s.LED != 32 || s.Kept {
+		t.Fatalf("led status after reset %+v", s)
+	}
+	os.Chmod(home+"/led/brightness", 0o444)
+	if s, _, _ := inspect(c); s.LED != -1 {
+		t.Fatal("unwritable LED not reported")
+	}
+	if err := setLED(c, 5); err == nil || !strings.Contains(err.Error(), "cannot be changed") {
+		t.Fatal(err)
+	}
 	os.WriteFile(home+"/deny", nil, 0o644)
 	if err := apply(c, Design{}); err == nil || !strings.Contains(err.Error(), "did not accept") {
 		t.Fatal(err)

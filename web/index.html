@@ -58,6 +58,12 @@ button.main:hover:not(:disabled){background:#3d7de4}
 </div></section>
 <section><h2>Commodore's design</h2><div id="s2"></div></section>
 <section><h2>Text color</h2><div class="btns" id="cols"></div><p class="note" id="colnote"></p></section>
+<section><h2>Notification LEDs</h2>
+<p class="note">The five colored lights that flash for calls, charging and notifications. Changes go to the phone right away, after you connect below.</p>
+<label class="row"><span>Brightness</span><input type="range" min="0" max="255" id="led" disabled><output id="ledv"></output></label>
+<div class="btns" style="margin-top:10px"><button id="ledset" disabled>Set on phone</button><button id="ledtest" disabled>Play a test flash</button><button id="ledreset" disabled>Back to Commodore's level</button></div>
+<p class="note" id="lednote">Connect to your phone to see its current level. Commodore's level is 32. 0 turns the lights off completely.</p>
+</section>
 <section><h2>Your phone</h2>
 <form class="f" id="conn"><label>Phone's IP address<input id="host" required placeholder="192.168.0.50" autocomplete="off"></label><label>User<input id="user" required value="defaultuser" autocomplete="off"></label><label>SSH password<input id="pass" type="password" required autocomplete="off"></label><button id="go">Connect</button></form>
 <p class="note">Turn on Developer mode and remote connection in the phone's Settings > Developer tools. The address and password are shown there.</p>
@@ -135,13 +141,14 @@ V.addEventListener("wheel",e=>{if(!S.src)return;e.preventDefault();S.zoom=Math.r
 for(const n in PAL){const s=document.createElement("button");s.className="sw";s.style.background=PAL[n];s.dataset.c=PAL[n];s.title=n;s.setAttribute("aria-label",n);s.onclick=()=>{S.color=PAL[n];draw()};$("cols").append(s)}
 const p=document.createElement("input");p.type="color";p.value="#ffffff";p.className="sw";p.title="Any color";p.setAttribute("aria-label","Any color");p.style.cssText="width:46px;height:34px;background:none;border:0;cursor:pointer";p.oninput=()=>{S.color=p.value;draw()};$("cols").append(p)}
 function msg(t,c=""){$("msg").textContent=t;$("msg").className=c}
-let linked=false,canUndo=false;
-async function call(path,body,busy,done){const bs=["go","send","load","undo","stock"].map($);bs.forEach(b=>b.disabled=true);msg(busy);
+let linked=false,canUndo=false,ledOK=false;
+const ledShow=()=>{const v=+$("led").value;$("ledv").value=Math.round(v/2.55)+"%"};$("led").oninput=ledShow;ledShow();
+async function call(path,body,busy,done){const bs=["go","send","load","undo","stock","ledset","ledtest","ledreset","led"].map($);bs.forEach(b=>b.disabled=true);msg(busy);
  try{const r=await fetch("api/"+path,{method:"POST",headers:{"X-Token":token},body:JSON.stringify(body)}),j=await r.json();
   if(!r.ok){if(j.newkey&&confirm(j.error+"\n\nTrust it from now on?\n"+j.newkey)){return call(path,{...body,accept:j.newkey},busy,done)}throw Error(j.error)}
-  linked=true;canUndo=j.undo;S.phone=j.color||"red";draw();msg(await done(j),"good")}
+  linked=true;canUndo=j.undo;ledOK=j.led>=0;if(ledOK&&path!="led")$("led").value=j.led;ledShow();$("lednote").textContent=!ledOK?"This phone's LED brightness cannot be changed from here.":"Now "+j.led+" of 255"+(j.kept?", kept after restarts":"")+". Commodore's level is 32. 0 turns the lights off completely.";S.phone=j.color||"red";draw();msg(await done(j),"good")}
  catch(e){msg(e instanceof TypeError?"The editor app has closed. Start it again.":e.message,"bad")}
- $("go").disabled=false;$("send").disabled=$("stock").disabled=$("load").disabled=!linked;$("undo").disabled=!linked||!canUndo}
+ $("go").disabled=false;$("send").disabled=$("stock").disabled=$("load").disabled=!linked;$("undo").disabled=!linked||!canUndo;for(const i of["led","ledset","ledtest","ledreset"])$(i).disabled=!linked||!ledOK}
 $("conn").onsubmit=e=>{e.preventDefault();linked=false;call("connect",{host:$("host").value,user:$("user").value,password:$("pass").value},"Connecting...",j=>"Connected. "+(j.stale?"The phone's firmware has been updated since your design was sent. Send it again to stay up to date.":{stock:"The phone is using Commodore's screen.",editor:"The phone is using a design from this editor.",other:"The phone is using a custom screen made some other way."}[j.mode]))};
 $("send").onclick=()=>call("apply",{lines:S.lines/100,ghosts:S.ghosts/100,color:S.color,image:S.src?bgCanvas().toDataURL("image/png").split(",")[1]:""},"Sending...",()=>"Sent. Close the phone and look at the front screen.");
 $("load").onclick=()=>{if(S.src&&!confirm("Replace the design you are working on with the one on the phone?"))return;
@@ -152,6 +159,9 @@ $("load").onclick=()=>{if(S.src&&!confirm("Replace the design you are working on
   setBg(im?"phone":"none",im);return im?"Loaded the phone's picture and settings.":"Loaded the phone's settings. It has no background picture."})};
 $("save").onclick=()=>{const a=document.createElement("a");a.href=bgCanvas().toDataURL("image/png");a.download="callback-front-screen.png";a.click()};
 $("undo").onclick=()=>call("undo",{},"Undoing...",j=>j.mode=="stock"?"Undone. Commodore's original screen is back.":"Undone. The phone is showing its earlier screen again.");
+$("ledset").onclick=()=>call("led",{level:+$("led").value},"Setting the LEDs...",()=>"LEDs set. They stay at this level after a restart too.");
+$("ledtest").onclick=()=>call("ledtest",{},"Flashing the LEDs...",()=>"Did the lights flash blue? That's the brightness they'll use.");
+$("ledreset").onclick=()=>call("ledreset",{},"Resetting the LEDs...",()=>"The LEDs are back at Commodore's level.");
 $("stock").onclick=()=>call("restore",{},"Restoring...",()=>"Commodore's original screen is back.");
 const alive=token?new EventSource("alive?t="+token):null;
 $("quit").onclick=async()=>{$("quit").disabled=true;try{await fetch("api/quit",{method:"POST",headers:{"X-Token":token}})}catch{}
