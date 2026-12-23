@@ -1,5 +1,7 @@
 # Callback Front Screen Editor
 
+> **Now part of [Callback Command Center](https://github.com/darkuni/Callback-Command-Center).** One app that does everything this one does, plus app installs, USB headphones and Sailfish gestures. This app still works, and what it put on your phone carries over.
+
 Change what sits behind the clock on the Commodore Callback 8020's front screen. Use your own picture, or just turn off the circuit board lines.
 
 - Use any picture: move, zoom, brighten, invert, or force dark areas to black
