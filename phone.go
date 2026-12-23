@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -39,6 +40,8 @@ K=` + key + `
 view() { dconf read $K | tr -d "'"; }
 LD=${CB_LED_DIR:-/sys/class/leds/aw91xxx_led}
 U="$HOME/.config/systemd/user"
+CARDS=${CB_CARDS:-/proc/asound/cards}
+[ -n "$XDG_RUNTIME_DIR" ] || export XDG_RUNTIME_DIR=$R
 if [ ! -f "$S/AuxDisplay.qml" ]; then echo "@@ERR This does not look like a Commodore Callback: its front screen files are missing."; exit 0; fi
 `
 
@@ -170,6 +173,8 @@ type Status struct {
 	Stale bool   `json:"stale"` // the firmware's files changed since the design was sent
 	LED   int    `json:"led"`   // notification LED brightness 0-255, -1 if it cannot be set
 	Kept  bool   `json:"kept"`  // the LED level is set again at every start
+	USB   bool   `json:"usb"`   // USB headphone routing is turned on
+	USBIn string `json:"usbIn"` // name of the USB audio device plugged in now
 }
 
 type stock struct{ display, text string }
@@ -186,13 +191,15 @@ echo "@@COLOR $(dconf read /desktop/lipstick-jolla-home/aux_display_color | tr -
 echo "@@MADE $(cat "$(dirname "$V")/stock.sha" 2>/dev/null)"
 if [ -w "$LD/brightness" ]; then echo "@@LED $(cat "$LD/brightness")"; fi
 if [ -f "$U/callback-front-leds.service" ]; then echo "@@KEPT 1"; fi
+if [ -f "$U/callback-front-usb-audio.service" ]; then echo "@@USB 1"; fi
+echo "@@USBIN $(awk -F' - ' '/USB-Audio/ {print $2; exit}' "$CARDS" 2>/dev/null)"
 echo "@@OK 1"
 `)
 	if err != nil {
 		return Status{}, stock{}, err
 	}
 	st := stock{unb64(r["DISPLAY"]), unb64(r["TEXT"])}
-	s := Status{Mode: "other", Color: r["COLOR"], Undo: r["UNDO"] != "", LED: -1, Kept: r["KEPT"] != ""}
+	s := Status{Mode: "other", Color: r["COLOR"], Undo: r["UNDO"] != "", LED: -1, Kept: r["KEPT"] != "", USB: r["USB"] != "", USBIn: r["USBIN"]}
 	if v, err := strconv.Atoi(r["LED"]); err == nil {
 		s.LED = v
 	}
@@ -370,6 +377,59 @@ m() { dbus-send --system --print-reply --type=method_call --dest=com.nokia.mce /
 if ! m req_led_pattern_activate; then echo "@@ERR The phone would not play a test animation. Turn Silent mode on and off to see the LEDs instead."; exit 0; fi
 sleep 2
 m req_led_pattern_deactivate
+echo "@@OK 1"
+`)
+	return err
+}
+
+//go:embed phonefiles/usb-audio.sh
+var usbAudioScript string
+
+// usbOn installs a small watcher, run by the user's own systemd, that sends
+// all sound to USB headphones or a USB DAC while one is plugged in.
+func usbOn(c Creds, limit int) error {
+	if limit < 5 || limit > 100 {
+		return errors.New("The volume limit must be from 5% to 100%.")
+	}
+	_, err := run(c, fmt.Sprintf(`
+if ! command -v pactl >/dev/null || ! command -v systemctl >/dev/null; then echo "@@ERR This phone is missing a tool the USB headphone feature needs. Nothing was changed."; exit 0; fi
+mkdir -p "$B" "$U/default.target.wants"
+base64 -d > "$B/usb-audio.sh" <<'EOF'
+%s
+EOF
+chmod 755 "$B/usb-audio.sh"
+cat > "$U/callback-front-usb-audio.service" <<EOF
+[Unit]
+Description=Callback Front Screen Editor: sound to USB headphones
+
+[Service]
+Environment=LIMIT=%d
+ExecStart=/bin/bash $B/usb-audio.sh
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target
+EOF
+ln -sf ../callback-front-usb-audio.service "$U/default.target.wants/callback-front-usb-audio.service"
+systemctl --user daemon-reload
+if ! systemctl --user restart callback-front-usb-audio.service; then echo "@@ERR The phone would not start the USB headphone feature."; exit 0; fi
+sleep 1
+if ! systemctl --user is-active --quiet callback-front-usb-audio.service; then echo "@@ERR The USB headphone feature stopped right after starting."; exit 0; fi
+echo "@@OK 1"
+`, wrap(b64(usbAudioScript)), limit))
+	return err
+}
+
+// usbOff removes the watcher and puts sound back on the phone.
+func usbOff(c Creds) error {
+	_, err := run(c, `
+systemctl --user stop callback-front-usb-audio.service >/dev/null 2>&1
+rm -f "$U/default.target.wants/callback-front-usb-audio.service" "$U/callback-front-usb-audio.service" "$B/usb-audio.sh"
+systemctl --user daemon-reload >/dev/null 2>&1
+M=$(pactl list short modules 2>/dev/null | awk '/sink_name=usb_dac/ {print $1; exit}')
+[ -n "$M" ] && pactl unload-module "$M"
+pactl set-default-sink sink.primary_output >/dev/null 2>&1
 echo "@@OK 1"
 `)
 	return err

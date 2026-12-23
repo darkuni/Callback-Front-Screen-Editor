@@ -37,6 +37,9 @@ func fakePhone(t *testing.T) (string, string) {
 	os.WriteFile(home+"/bin/dconf", []byte(dconfStub), 0o755)
 	os.MkdirAll(home+"/led", 0o755)
 	os.WriteFile(home+"/led/brightness", []byte("32\n"), 0o666)
+	os.WriteFile(home+"/cards", []byte(" 1 [KA11           ]: USB-Audio - FIIO KA11\n"), 0o644)
+	os.WriteFile(home+"/bin/systemctl", []byte("#!/bin/sh\necho \"$@\" >> $HOME/systemctl.log\n"), 0o755)
+	os.WriteFile(home+"/bin/pactl", []byte("#!/bin/sh\necho \"$@\" >> $HOME/pactl.log\n"), 0o755)
 	os.WriteFile(home+"/bin/dbus-send", []byte("#!/bin/sh\necho \"$@\" >> $HOME/dbus.log\n"), 0o755)
 	os.WriteFile(home+"/.bash_profile", []byte("PATH=$HOME/bin:$PATH; echo NOTICE noise\n"), 0o644)
 	exec.Command("chown", "-R", "65534:65534", home).Run()
@@ -72,7 +75,7 @@ func fakePhone(t *testing.T) (string, string) {
 						r.Reply(true, nil)
 						if r.Type == "exec" {
 							cmd := exec.Command("setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", "bash", "-c", string(r.Payload[4:]))
-							cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "CB_LED_DIR=" + home + "/led"}
+							cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "CB_LED_DIR=" + home + "/led", "CB_CARDS=" + home + "/cards"}
 							cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = home, ch, ch, ch.Stderr()
 							cmd.Run()
 							ch.SendRequest("exit-status", false, []byte{0, 0, 0, 0})
@@ -197,6 +200,38 @@ func TestPhone(t *testing.T) {
 	}
 	if err := setLED(c, 5); err == nil || !strings.Contains(err.Error(), "cannot be changed") {
 		t.Fatal(err)
+	}
+	// USB headphones: installed, started, then removed.
+	svc := home + "/.config/systemd/user/callback-front-usb-audio.service"
+	if usbOn(c, 0) == nil {
+		t.Fatal("bad limit accepted")
+	}
+	if err := usbOn(c, 35); err != nil {
+		t.Fatal(err)
+	}
+	if s, _, _ := inspect(c); !s.USB || s.USBIn != "FIIO KA11" {
+		t.Fatalf("usb status %+v", s)
+	}
+	if u, _ := os.ReadFile(svc); !strings.Contains(string(u), "LIMIT=35") {
+		t.Fatal("service", string(u))
+	}
+	if sh, _ := os.ReadFile(home + "/.local/share/callback-front/usb-audio.sh"); string(sh) != usbAudioScript {
+		t.Fatal("watcher script damaged")
+	}
+	if out, err := exec.Command("bash", "-n", home+"/.local/share/callback-front/usb-audio.sh").CombinedOutput(); err != nil {
+		t.Fatal(string(out))
+	}
+	if l, _ := os.ReadFile(home + "/systemctl.log"); !strings.Contains(string(l), "--user restart callback-front-usb-audio.service") {
+		t.Fatal("not started", string(l))
+	}
+	if err := usbOff(c); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(svc); err == nil {
+		t.Fatal("service left behind")
+	}
+	if s, _, _ := inspect(c); s.USB {
+		t.Fatal("still on")
 	}
 	os.WriteFile(home+"/deny", nil, 0o644)
 	if err := apply(c, Design{}); err == nil || !strings.Contains(err.Error(), "did not accept") {

@@ -115,6 +115,14 @@ func (a *app) handler() http.Handler {
 	}))
 	mux.HandleFunc("POST /api/ledreset", act(func(c Creds, _ *http.Request) error { return resetLED(c) }))
 	mux.HandleFunc("POST /api/ledtest", act(func(c Creds, _ *http.Request) error { return testLED(c) }))
+	mux.HandleFunc("POST /api/usbon", act(func(c Creds, r *http.Request) error {
+		var v struct{ Limit int }
+		if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
+			return err
+		}
+		return usbOn(c, v.Limit)
+	}))
+	mux.HandleFunc("POST /api/usboff", act(func(c Creds, _ *http.Request) error { return usbOff(c) }))
 	mux.HandleFunc("POST /api/undo", act(func(c Creds, _ *http.Request) error { return undo(c) }))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != a.host { // refuse other sites pointed at this port
